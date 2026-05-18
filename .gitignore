@@ -1,0 +1,8 @@
+# Directories
+.claude/
+.omc/
+plains/
+
+# Binaries
+pathManager.exe
+pm.exe
