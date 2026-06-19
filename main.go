@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -62,12 +62,14 @@ var (
 
 // 모델
 type model struct {
-	entries  []PathEntry
-	cursor   int
-	quitted  bool
-	width    int
-	height   int
-	err      error
+	entries       []PathEntry
+	cursor        int
+	selectionMode bool // true when user selected a path and now choosing shell type
+	shellCursor   int  // 0: cmd/PowerShell, 1: Git Bash
+	quitted       bool
+	width         int
+	height        int
+	err           error
 }
 
 func (m model) Init() tea.Cmd {
@@ -82,24 +84,46 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		switch msg.String() {
-		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
-		case "down", "j":
-			if m.cursor < len(m.entries)-1 {
-				m.cursor++
-			}
-		case "enter":
-			if len(m.entries) > 0 {
-				m.printPaths()
+		if m.selectionMode {
+			switch msg.String() {
+			case "up", "k":
+				if m.shellCursor > 0 {
+					m.shellCursor--
+				}
+			case "down", "j":
+				if m.shellCursor < 1 {
+					m.shellCursor++
+				}
+			case "enter":
+				if err := clipboard.WriteAll(m.getCdCommand()); err != nil {
+					m.err = fmt.Errorf("클립보드 복사 실패: %v", err)
+					return m, nil
+				}
+				m.quitted = true
+				return m, tea.Quit
+			case "q", "ctrl+c", "esc":
 				m.quitted = true
 				return m, tea.Quit
 			}
-		case "q", "ctrl+c", "esc":
-			m.quitted = true
-			return m, tea.Quit
+		} else {
+			switch msg.String() {
+			case "up", "k":
+				if m.cursor > 0 {
+					m.cursor--
+				}
+			case "down", "j":
+				if m.cursor < len(m.entries)-1 {
+					m.cursor++
+				}
+			case "enter":
+				if len(m.entries) > 0 {
+					m.selectionMode = true
+					m.shellCursor = 0
+				}
+			case "q", "ctrl+c", "esc":
+				m.quitted = true
+				return m, tea.Quit
+			}
 		}
 	}
 	return m, nil
@@ -107,6 +131,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) View() string {
 	var b strings.Builder
+
+	if m.selectionMode {
+		entry := m.entries[m.cursor]
+
+		b.WriteString(titleStyle.Render("클립보드에 복사할 셸 선택") + "\n\n")
+		b.WriteString(fmt.Sprintf("  경로: %s\n\n", entry.Path))
+
+		shells := []string{
+			"cmd / PowerShell  →  cd " + entry.Path,
+			"Git Bash          →  cd " + toGitBashPath(entry.Path),
+		}
+
+		for i, s := range shells {
+			if i == m.shellCursor {
+				b.WriteString("▸ " + selectedStyle.Render(s) + "\n")
+			} else {
+				b.WriteString("  " + itemStyle.Render(s) + "\n")
+			}
+		}
+		b.WriteString("\n")
+		b.WriteString(hintTextStyle.Render("↑↓ 선택 | Enter 복사 | q 취소") + "\n")
+		return b.String()
+	}
 
 	b.WriteString(titleStyle.Render("PathManager") + "\n\n")
 
@@ -156,34 +203,17 @@ func toGitBashPath(p string) string {
 	return "/" + drive + p[2:]
 }
 
-func (m model) printPaths() {
+func (m model) getCdCommand() string {
 	if len(m.entries) == 0 || m.cursor >= len(m.entries) {
-		return
+		return ""
 	}
 
 	entry := m.entries[m.cursor]
-	windowsPath := entry.Path
-	linuxPath := filepath.ToSlash(windowsPath)
-	gitbashPath := toGitBashPath(windowsPath)
 
-	fmt.Println()
-	fmt.Printf("=== %s ===\n\n", entry.Alias)
-
-	// Windows 명령어 프롬프트 / PowerShell
-	if runtime.GOOS == "windows" || true {
-		fmt.Printf("cmd / Powershell:\n")
-		fmt.Printf("cd %s\n\n", windowsPath)
+	if m.shellCursor == 0 {
+		return "cd " + entry.Path
 	}
-
-	// Linux / macOS
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || true {
-		fmt.Printf("Linux / macOS:\n")
-		fmt.Printf("cd %s\n\n", linuxPath)
-	}
-
-	// Git Bash (Windows)
-	fmt.Printf("Git Bash:\n")
-	fmt.Printf("cd %s\n", gitbashPath)
+	return "cd " + toGitBashPath(entry.Path)
 }
 
 func getDataPath() string {
